@@ -821,10 +821,15 @@ IRGenModule::getSignature(CanSILFunctionType type,
 Signature
 IRGenModule::getSignature(CanSILFunctionType type, FunctionPointerKind kind,
                           bool forStaticCall,
-                          const clang::CXXConstructorDecl *cxxCtorDecl) {
+                          const clang::CXXConstructorDecl *cxxCtorDecl,
+                          const clang::FunctionDecl *clangCallerDecl) {
   // Don't bother caching if we're working with a special kind.
   if (kind.isSpecial())
     return Signature::getUncached(*this, type, kind);
+
+  if (clangCallerDecl)
+    return Signature::getUncached(*this, type, kind, forStaticCall, cxxCtorDecl,
+                                  clangCallerDecl);
 
   auto &sigInfo = getFuncSignatureInfoForLowered(*this, type);
 

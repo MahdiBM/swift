@@ -1880,7 +1880,8 @@ public:
   Signature
   getSignature(CanSILFunctionType fnType, FunctionPointerKind kind,
                bool forStaticCall = false,
-               const clang::CXXConstructorDecl *cxxCtorDecl = nullptr);
+               const clang::CXXConstructorDecl *cxxCtorDecl = nullptr,
+               const clang::FunctionDecl *clangCallerDecl = nullptr);
   llvm::FunctionType *getFunctionType(CanSILFunctionType type,
                                       llvm::AttributeList &attrs,
                                       ForeignFunctionInfo *foreignInfo=nullptr);

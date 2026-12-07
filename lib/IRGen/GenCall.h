@@ -149,9 +149,10 @@ namespace irgen {
   expandCallingConv(IRGenModule &IGM, SILFunctionTypeRepresentation convention,
                     bool isAsync, bool isCalleeAllocatedCoro);
 
-  Signature emitCastOfFunctionPointer(IRGenFunction &IGF, llvm::Value *&fnPtr,
-                                      CanSILFunctionType fnType,
-                                      bool forAsyncReturn = false);
+  Signature emitCastOfFunctionPointer(
+      IRGenFunction &IGF, llvm::Value *&fnPtr, CanSILFunctionType fnType,
+      bool forAsyncReturn = false,
+      const clang::FunctionDecl *clangCallerDecl = nullptr);
 
   /// Does the given function have a self parameter that should be given
   /// the special treatment for self parameters?
@@ -203,7 +204,8 @@ namespace irgen {
                                CalleeInfo &&info);
 
   Callee getCFunctionPointerCallee(IRGenFunction &IGF, llvm::Value *fnPtr,
-                                   CalleeInfo &&info);
+                                   CalleeInfo &&info,
+                                   const clang::FunctionDecl *clangCallerDecl);
 
   Callee getSwiftFunctionPointerCallee(IRGenFunction &IGF,
                                        llvm::Value *fnPtr,

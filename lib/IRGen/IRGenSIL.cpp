@@ -374,7 +374,8 @@ public:
 
   /// Produce a callee from this value.
   Callee getCallee(IRGenFunction &IGF, llvm::Value *selfValue,
-                   CalleeInfo &&calleeInfo) const;
+                   CalleeInfo &&calleeInfo,
+                   const clang::FunctionDecl *clangCallerDecl) const;
 };
 
 using PHINodeVector = llvm::TinyPtrVector<llvm::PHINode*>;
@@ -3394,12 +3395,17 @@ void IRGenSILFunction::visitFunctionRefBaseInst(FunctionRefBaseInst *i) {
 
   auto fpKind = irgen::classifyFunctionPointerKind(fn);
   const clang::CXXConstructorDecl *cxxCtorDecl = nullptr;
+  const clang::FunctionDecl *clangCallerDecl = nullptr;
 
-  if (auto *clangFnDecl = fn->getClangDecl())
+  if (auto *clangFnDecl = fn->getClangDecl()) {
     cxxCtorDecl = dyn_cast<clang::CXXConstructorDecl>(clangFnDecl);
+    if (fnType->getLanguage() == SILFunctionLanguage::C)
+      clangCallerDecl =
+          IGM.getClangDeclForTargetFeatures(CurSILFn->targetFeatures());
+  }
 
-  auto sig =
-      IGM.getSignature(fnType, fpKind, true /*forStaticCall*/, cxxCtorDecl);
+  auto sig = IGM.getSignature(fnType, fpKind, true /*forStaticCall*/,
+                              cxxCtorDecl, clangCallerDecl);
 
   // Note that the pointer value returned by getAddrOfSILFunction doesn't
   // necessarily have element type sig.getType(), e.g. if it's imported.
@@ -3775,9 +3781,10 @@ emitWitnessTableForLoweredCallee(IRGenSILFunction &IGF,
   return wtable;
 }
 
-Callee LoweredValue::getCallee(IRGenFunction &IGF,
-                               llvm::Value *selfValue,
-                               CalleeInfo &&calleeInfo) const {
+Callee
+LoweredValue::getCallee(IRGenFunction &IGF, llvm::Value *selfValue,
+                        CalleeInfo &&calleeInfo,
+                        const clang::FunctionDecl *clangCallerDecl) const {
   switch (kind) {
   case Kind::FunctionPointer: {
     auto &fn = getFunctionPointer();
@@ -3835,7 +3842,7 @@ Callee LoweredValue::getCallee(IRGenFunction &IGF,
     case SILFunctionType::Representation::CFunctionPointer:
       assert(!selfValue && "C function pointer has self?");
       return getCFunctionPointerCallee(IGF, functionValue,
-                                       std::move(calleeInfo));
+                                       std::move(calleeInfo), clangCallerDecl);
     }
     llvm_unreachable("bad kind");
   }
@@ -3872,7 +3879,10 @@ static std::unique_ptr<CallEmission> getCallEmissionForLoweredValue(
   auto origCalleeType = info.OrigFnType;
   auto substCalleeType = info.SubstFnType;
 
-  Callee callee = lv.getCallee(IGF, selfValue, std::move(info));
+  auto *clangCallerDecl =
+      IGF.IGM.getClangDeclForTargetFeatures(IGF.CurSILFn->targetFeatures());
+  Callee callee =
+      lv.getCallee(IGF, selfValue, std::move(info), clangCallerDecl);
 
   switch (origCalleeType->getRepresentation()) {
   case SILFunctionType::Representation::WitnessMethod: {

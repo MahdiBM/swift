@@ -1657,6 +1657,9 @@ void SignatureExpansion::expandExternalSignatureTypes() {
 
   switch (FnType->getRepresentation()) {
   case SILFunctionTypeRepresentation::ObjCMethod: {
+    // Clang arranges Objective-C messages without the caller's target features.
+    clangCallerDecl = nullptr;
+
     // ObjC methods take their 'self' argument first, followed by an
     // implicit _cmd argument.
     auto &self = params.back();
@@ -6582,14 +6585,18 @@ void IRGenFunction::emitScalarReturn(SILType returnResultType,
 /// Modify the given variable to hold a pointer whose type is the
 /// LLVM lowering of the given function type, and return the signature
 /// for the type.
-Signature irgen::emitCastOfFunctionPointer(IRGenFunction &IGF,
-                                           llvm::Value *&fnPtr,
-                                           CanSILFunctionType fnType,
-                                           bool forAsyncReturn) {
+Signature
+irgen::emitCastOfFunctionPointer(IRGenFunction &IGF, llvm::Value *&fnPtr,
+                                 CanSILFunctionType fnType, bool forAsyncReturn,
+                                 const clang::FunctionDecl *clangCallerDecl) {
   // Figure out the function type.
   // FIXME: Cache async signature.
-  auto sig = forAsyncReturn ? Signature::forAsyncReturn(IGF.IGM, fnType)
-                            : IGF.IGM.getSignature(fnType);
+  auto sig =
+      forAsyncReturn
+          ? Signature::forAsyncReturn(IGF.IGM, fnType)
+          : IGF.IGM.getSignature(fnType, FunctionPointerKind(fnType),
+                                 /*forStaticCall*/ false,
+                                 /*cxxCtorDecl*/ nullptr, clangCallerDecl);
 
   // Emit the cast.
   fnPtr = IGF.Builder.CreateBitCast(fnPtr, IGF.IGM.FunctionPtrTy);
@@ -6643,10 +6650,13 @@ Callee irgen::getSwiftFunctionPointerCallee(
   return Callee(std::move(calleeInfo), fn, dataPtr);
 }
 
-Callee irgen::getCFunctionPointerCallee(IRGenFunction &IGF,
-                                        llvm::Value *fnPtr,
-                                        CalleeInfo &&calleeInfo) {
-  auto sig = emitCastOfFunctionPointer(IGF, fnPtr, calleeInfo.OrigFnType);
+Callee
+irgen::getCFunctionPointerCallee(IRGenFunction &IGF, llvm::Value *fnPtr,
+                                 CalleeInfo &&calleeInfo,
+                                 const clang::FunctionDecl *clangCallerDecl) {
+  auto sig =
+      emitCastOfFunctionPointer(IGF, fnPtr, calleeInfo.OrigFnType,
+                                /*forAsyncReturn*/ false, clangCallerDecl);
   auto authInfo =
       PointerAuthInfo::forFunctionPointer(IGF.IGM, calleeInfo.OrigFnType);
 
