@@ -20,6 +20,7 @@
 #include "swift/ABI/MetadataValues.h"
 #include "swift/AST/ASTContext.h"
 #include "swift/AST/ClangModuleLoader.h"
+#include "swift/AST/DiagnosticsIRGen.h"
 #include "swift/AST/GenericEnvironment.h"
 #include "swift/AST/PrettyStackTrace.h"
 #include "swift/Basic/Assertions.h"
@@ -27,6 +28,7 @@
 #include "swift/SIL/SILModule.h"
 #include "swift/SIL/SILType.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/GlobalDecl.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/Basic/TargetInfo.h"
@@ -588,6 +590,9 @@ namespace {
     // Indicates this is a c++ constructor call.
     const clang::CXXConstructorDecl *cxxCtorDecl = nullptr;
 
+    // The caller, whose target features Clang uses to arrange a C call.
+    const clang::FunctionDecl *clangCallerDecl = nullptr;
+
   public:
     SmallVector<llvm::Type*, 8> ParamIRTypes;
     llvm::Type *ResultIRType = nullptr;
@@ -603,9 +608,11 @@ namespace {
 
     SignatureExpansion(IRGenModule &IGM, CanSILFunctionType fnType,
                        FunctionPointerKind fnKind, bool forStaticCall = false,
-                       const clang::CXXConstructorDecl *cxxCtorDecl = nullptr)
+                       const clang::CXXConstructorDecl *cxxCtorDecl = nullptr,
+                       const clang::FunctionDecl *clangCallerDecl = nullptr)
         : IGM(IGM), FnType(fnType), forStaticCall(forStaticCall),
-          cxxCtorDecl(cxxCtorDecl), FnKind(fnKind) {}
+          cxxCtorDecl(cxxCtorDecl), clangCallerDecl(clangCallerDecl),
+          FnKind(fnKind) {}
 
     /// Expand the components of the primary entrypoint of the function type.
     void expandFunctionType(
@@ -1729,10 +1736,10 @@ void SignatureExpansion::expandExternalSignatureTypes() {
   auto &FI = isCXXMethod ?
       clang::CodeGen::arrangeCXXMethodCall(IGM.ClangCodeGen->CGM(),
           clangResultTy, paramTys, extInfo, {},
-          clang::CodeGen::RequiredArgs::All, /*CallerFD=*/nullptr) :
+          clang::CodeGen::RequiredArgs::All, clangCallerDecl) :
       clang::CodeGen::arrangeFreeFunctionCall(IGM.ClangCodeGen->CGM(),
           clangResultTy, paramTys, extInfo, {},
-          clang::CodeGen::RequiredArgs::All, /*CallerFD=*/nullptr);
+          clang::CodeGen::RequiredArgs::All, clangCallerDecl);
   ForeignInfo.ClangInfo = &FI;
 
   assert(FI.arg_size() == paramTys.size() &&
@@ -2627,10 +2634,11 @@ Signature SignatureExpansion::getSignature() {
 Signature Signature::getUncached(IRGenModule &IGM,
                                  CanSILFunctionType formalType,
                                  FunctionPointerKind fpKind, bool forStaticCall,
-                                 const clang::CXXConstructorDecl *cxxCtorDecl) {
+                                 const clang::CXXConstructorDecl *cxxCtorDecl,
+                                 const clang::FunctionDecl *clangCallerDecl) {
   GenericContextScope scope(IGM, formalType->getInvocationGenericSignature());
   SignatureExpansion expansion(IGM, formalType, fpKind, forStaticCall,
-                               cxxCtorDecl);
+                               cxxCtorDecl, clangCallerDecl);
   expansion.expandFunctionType();
   return expansion.getSignature();
 }
@@ -7269,4 +7277,101 @@ void irgen::buildDirectError(IRGenFunction &IGF,
       out = expandedResult;
     }
   }
+}
+
+static bool hasDifferentABI(const clang::CodeGen::ABIArgInfo &lhs,
+                            const clang::CodeGen::ABIArgInfo &rhs) {
+  if (lhs.getKind() != rhs.getKind())
+    return true;
+
+  switch (lhs.getKind()) {
+  case clang::CodeGen::ABIArgInfo::Direct:
+  case clang::CodeGen::ABIArgInfo::Extend:
+    return lhs.getCoerceToType() != rhs.getCoerceToType();
+  case clang::CodeGen::ABIArgInfo::Indirect:
+    return lhs.getIndirectByVal() != rhs.getIndirectByVal() ||
+           lhs.getIndirectAlign() != rhs.getIndirectAlign();
+  case clang::CodeGen::ABIArgInfo::CoerceAndExpand:
+    return lhs.getCoerceAndExpandType() != rhs.getCoerceAndExpandType();
+  case clang::CodeGen::ABIArgInfo::Ignore:
+  case clang::CodeGen::ABIArgInfo::IndirectAliased:
+  case clang::CodeGen::ABIArgInfo::Expand:
+  case clang::CodeGen::ABIArgInfo::InAlloca:
+  case clang::CodeGen::ABIArgInfo::TargetSpecific:
+    return false;
+  }
+  llvm_unreachable("bad ABIArgInfo kind");
+}
+
+void irgen::diagnoseCCallAVXABI(IRGenModule &IGM, SourceLoc loc,
+                                SILFunction &caller, SILFunction &callee) {
+  auto fnType = callee.getLoweredFunctionType();
+  auto *calleeDecl =
+      dyn_cast_or_null<clang::FunctionDecl>(callee.getClangDecl());
+  if (!calleeDecl || fnType->getLanguage() != SILFunctionLanguage::C)
+    return;
+
+  auto *callerDecl = IGM.getClangDeclForTargetFeatures(caller.targetFeatures());
+  if (!callerDecl && !calleeDecl->hasAttr<clang::TargetAttr>())
+    return;
+
+  auto &clangCtx = IGM.getClangASTContext();
+  llvm::StringMap<bool> callerFeatures;
+  llvm::StringMap<bool> calleeFeatures;
+  clangCtx.getFunctionFeatureMap(callerFeatures, callerDecl);
+  clangCtx.getFunctionFeatureMap(calleeFeatures, calleeDecl);
+
+  auto *ctorDecl = dyn_cast<clang::CXXConstructorDecl>(calleeDecl);
+  auto arrange = [&](const clang::FunctionDecl *clangCallerDecl) {
+    auto signature = Signature::getUncached(
+        IGM, fnType, FunctionPointerKind(fnType), /*forStaticCall*/ true,
+        ctorDecl, clangCallerDecl);
+    return signature.getForeignInfo().ClangInfo;
+  };
+  auto *callInfo = arrange(callerDecl);
+  auto *ownInfo = arrange(calleeDecl);
+
+  bool isX86_64SysV = IGM.Triple.getArch() == llvm::Triple::x86_64 &&
+                      !IGM.Triple.isOSWindowsOrUEFI();
+  auto getChangedFeature = [&](const clang::CodeGen::ABIArgInfo &callArgInfo,
+                               const clang::CodeGen::ABIArgInfo &ownArgInfo,
+                               clang::QualType clangType) -> StringRef {
+    bool differs = hasDifferentABI(callArgInfo, ownArgInfo);
+    bool wideVector = isX86_64SysV && clangType->isVectorType() &&
+                      clangCtx.getTypeSize(clangType) > 128;
+    if (!differs && !wideVector)
+      return StringRef();
+
+    StringRef feature =
+        clangCtx.getTypeSize(clangType) > 256 ? "avx512f" : "avx";
+    if (!differs &&
+        callerFeatures.lookup(feature) == calleeFeatures.lookup(feature))
+      return StringRef();
+    return feature;
+  };
+  auto diagnose = [&](StringRef feature, bool isArgument, Type type) {
+    IGM.Context.Diags.diagnose(loc, diag::c_call_changes_avx_abi,
+                               calleeDecl->getQualifiedNameAsString(),
+                               callerFeatures.lookup(feature), feature,
+                               isArgument, type);
+  };
+
+  size_t offset = callInfo->arg_size() - calleeDecl->getNumParams();
+  for (unsigned i = 0, e = calleeDecl->getNumParams(); i != e; ++i) {
+    auto feature = getChangedFeature(callInfo->arg_begin()[i + offset].info,
+                                     ownInfo->arg_begin()[i + offset].info,
+                                     calleeDecl->getParamDecl(i)->getType());
+    if (feature.empty())
+      continue;
+    diagnose(feature, /*isArgument*/ true,
+             fnType->getParameters()[i].getInterfaceType());
+    return;
+  }
+
+  auto feature =
+      getChangedFeature(callInfo->getReturnInfo(), ownInfo->getReturnInfo(),
+                        calleeDecl->getReturnType());
+  if (!feature.empty())
+    diagnose(feature, /*isArgument*/ false,
+             fnType->getSingleResult().getInterfaceType());
 }

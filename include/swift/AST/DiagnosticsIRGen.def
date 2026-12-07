@@ -141,5 +141,10 @@ ERROR(ir_function_redefinition_external,none,
       "multiple definitions of symbol '%0'",
       (StringRef))
 
+ERROR(c_call_changes_avx_abi,none,
+      "calling '%0' from a function %select{without|with}1 '%2' changes the "
+      "ABI of its %select{result|argument}3 of type %4",
+      (StringRef, bool, StringRef, bool, Type))
+
 #define UNDEFINE_DIAGNOSTIC_MACROS
 #include "DefineDiagnosticMacros.h"

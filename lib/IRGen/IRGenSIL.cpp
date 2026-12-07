@@ -4182,6 +4182,9 @@ void IRGenSILFunction::visitTryApplyInst(swift::TryApplyInst *i) {
 }
 
 void IRGenSILFunction::visitFullApplySite(FullApplySite site) {
+  if (auto *callee = site.getReferencedFunctionOrNull())
+    diagnoseCCallAVXABI(IGM, site.getLoc().getSourceLoc(), *CurSILFn, *callee);
+
   auto origCalleeType = site.getOrigCalleeType();
   auto substCalleeType = site.getSubstCalleeType();
   if (site.getOrigCalleeType()->isDifferentiable()) {

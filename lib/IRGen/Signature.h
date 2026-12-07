@@ -32,6 +32,7 @@ namespace llvm {
 
 namespace clang {
   class CXXConstructorDecl;
+  class FunctionDecl;
   namespace CodeGen {
     class CGFunctionInfo;    
   }
@@ -206,7 +207,8 @@ public:
   static Signature
   getUncached(IRGenModule &IGM, CanSILFunctionType formalType,
               FunctionPointerKind kind, bool forStaticCall = false,
-              const clang::CXXConstructorDecl *cxxCtorDecl = nullptr);
+              const clang::CXXConstructorDecl *cxxCtorDecl = nullptr,
+              const clang::FunctionDecl *clangCallerDecl = nullptr);
 
   static SignatureExpansionABIDetails
   getUncachedABIDetails(IRGenModule &IGM, CanSILFunctionType formalType,

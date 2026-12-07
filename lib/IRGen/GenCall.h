@@ -307,6 +307,11 @@ namespace irgen {
                         const NativeConventionSchema &errorSchema,
                         SILType silErrorTy, Explosion &errorResult,
                         bool forAsync, Explosion &out);
+
+  /// Like Clang's checkFunctionCallABI, diagnoses a call to a C function whose
+  /// x86-64 AVX ABI differs between \p caller and \p callee.
+  void diagnoseCCallAVXABI(IRGenModule &IGM, SourceLoc loc, SILFunction &caller,
+                           SILFunction &callee);
 } // end namespace irgen
 } // end namespace swift
 

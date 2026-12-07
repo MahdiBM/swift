@@ -37,6 +37,7 @@
 #include "swift/Strings.h"
 #include "swift/Subsystems.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticIDs.h"
@@ -1884,6 +1885,26 @@ void IRGenModule::addTargetAttrFunctionAttributes(llvm::Function *fn,
         fn->addFnAttr("guarded-control-stack");
     }
   }
+}
+
+const clang::FunctionDecl *
+IRGenModule::getClangDeclForTargetFeatures(StringRef targetFeatures) {
+  if (targetFeatures.empty())
+    return nullptr;
+
+  auto &decl = ClangDeclsForTargetFeatures[targetFeatures];
+  if (!decl) {
+    auto &clangCtx = Context.getClangModuleLoader()->getClangASTContext();
+    auto *fn = clang::FunctionDecl::Create(
+        clangCtx, clangCtx.getTranslationUnitDecl(), clang::SourceLocation(),
+        clang::SourceLocation(), &clangCtx.Idents.get("swift_target_features"),
+        clangCtx.getFunctionType(clangCtx.VoidTy, {}, {}), /*TInfo=*/nullptr,
+        clang::SC_None);
+    fn->setImplicit();
+    fn->addAttr(clang::TargetAttr::CreateImplicit(clangCtx, targetFeatures));
+    decl = fn;
+  }
+  return decl;
 }
 
 llvm::ConstantInt *IRGenModule::getInt32(uint32_t value) {

@@ -78,6 +78,7 @@ namespace clang {
   class CodeGenerator;
   class CXXDestructorDecl;
   class Decl;
+  class FunctionDecl;
   class GlobalDecl;
   class Type;
   class ObjCProtocolDecl;
@@ -1440,6 +1441,7 @@ private:
   llvm::DenseMap<LinkEntity, llvm::Constant*> GlobalGOTEquivalents;
   llvm::DenseMap<LinkEntity, llvm::Function*> GlobalFuncs;
   llvm::DenseSet<const clang::Decl *> GlobalClangDecls;
+  llvm::StringMap<const clang::FunctionDecl *> ClangDeclsForTargetFeatures;
   // Maps sectionName -> string data -> constant
   std::array<
       llvm::StringMap<std::pair<llvm::GlobalVariable *, llvm::Constant *>>,
@@ -1831,6 +1833,12 @@ public:
 
   void addTargetAttrFunctionAttributes(llvm::Function *fn,
                                        StringRef targetString);
+
+  /// A Clang function declaration whose `target` attribute is
+  /// \p targetFeatures, so Clang can arrange the C calls of a `@_target`
+  /// function, or null if \p targetFeatures is empty.
+  const clang::FunctionDecl *
+  getClangDeclForTargetFeatures(StringRef targetFeatures);
 
   llvm::ConstantInt *getMallocTypeId(llvm::Function *fn);
 
