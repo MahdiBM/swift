@@ -1842,6 +1842,12 @@ void IRGenModule::addTargetAttrFunctionAttributes(llvm::Function *fn,
       static_cast<ClangImporter *>(Context.getClangModuleLoader());
   auto &TI = clangImporter->getTargetInfo();
   clang::ParsedTargetAttr parsed = TI.parseTargetAttr(targetString);
+  // Like Clang's getFunctionFeatureMap: the command-line features come first,
+  // except on AArch64, where parseTargetAttr already includes them.
+  if (!TI.getTriple().isAArch64())
+    parsed.Features.insert(parsed.Features.begin(),
+                           TI.getTargetOpts().FeaturesAsWritten.begin(),
+                           TI.getTargetOpts().FeaturesAsWritten.end());
   StringRef targetCPU = TI.getTargetOpts().CPU;
   StringRef tuneCPU = TI.getTargetOpts().TuneCPU;
   if (!parsed.CPU.empty() && TI.isValidCPUName(parsed.CPU)) {
